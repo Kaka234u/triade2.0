@@ -6,12 +6,12 @@ from accounts import current_user
 def menu(brand):
     def item(endpoint,label,**params):
         return dict(url=url_for(endpoint,**params),label=label,active=request.endpoint==endpoint)
-    overview=[item(brand+'.admin_dashboard','Visão geral')]
+    overview=[item(brand+'.admin_dashboard','Visão geral'),item(brand+'_insights.dashboard','Clientes e atividade')]
     if brand=='kaka':
         content=[item('kaka.'+e,t) for e,t in [('admin_services','Serviços e preços'),('admin_pages','Páginas'),('admin_images','Imagens'),('admin_settings','Dados da empresa')]]
         support=[item('kaka.admin_requests','Solicitações antigas'),item('kaka_portal.admin_list','Agendamentos e conversas')]
     else:
-        content=[item('sectest_plans.admin_plans','Planos e preços')]
+        content=[item('sectest_plans.admin_plans','Planos e preços'),item('sectest_content.pages','Páginas'),item('sectest_content.images','Imagens'),item('sectest_content.settings','Dados da empresa')]
         support=[item('sectest.admin_dashboard','Cadastros e contatos'),item('sectest_portal.admin_list','Solicitações e conversas')]
         support[0]['url']+='#cadastros'
         support[0]['active']=False

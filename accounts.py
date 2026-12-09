@@ -51,10 +51,7 @@ def fk_customer_name():
     user = current_user('kaka')
     if user is None:
         return ''
-    row = db().execute('SELECT name FROM fk_customer_names WHERE user_id=?', (user['id'],)).fetchone()
-    if row:
-        return row['name']
-    return user['name'] if user['role'] == 'customer' else ''
+    return user['username'] or user['name']
 
 def login_user(brand, user, admin=False):
     logout_user(brand, admin)
@@ -157,39 +154,27 @@ def register_accounts(app, brand, prefix):
         if request.method == 'POST':
             verify_csrf()
             name = request.form.get('name', '').strip()[:120]
+            username = request.form.get('username', '').strip().lower()
             email = request.form.get('email', '').strip().lower()
             password = request.form.get('password', '')
             if not name or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email) or len(email)>254:
                 error = 'Informe seu nome e um e-mail válido.'
+            elif not re.fullmatch(r'[a-z0-9][a-z0-9_.-]{2,29}', username):
+                error = 'Use um nome de usuário com 3 a 30 caracteres: letras, números, ponto, hífen ou sublinhado.'
             elif not 10 <= len(password) <= 256:
                 error = 'Use uma senha entre 10 e 256 caracteres.'
             elif password != request.form.get('confirm_password'):
                 error = 'As senhas não coincidem.'
             else:
                 try:
-                    db().execute('INSERT INTO accounts (brand,name,email,password_hash,role) VALUES (?,?,?,?,?)',
-                        (brand, name, email, generate_password_hash(password), 'customer'))
+                    db().execute('INSERT INTO accounts (brand,name,email,password_hash,role,username) VALUES (?,?,?,?,?,?)',
+                        (brand, name, email, generate_password_hash(password), 'customer', username))
                     db().commit()
                     return redirect(url_for(f'{brand}_accounts.login', created=1, **({'next': safe_next(brand,request.args.get('next'))} if brand=='kaka' and safe_next(brand,request.args.get('next')) else {})))
                 except sqlite3.IntegrityError:
                     db().rollback()
-                    error = 'Não foi possível criar esta conta. Confira o e-mail ou entre com sua conta existente.'
+                    error = 'Não foi possível criar esta conta. Confira se o e-mail ou nome de usuário já está em uso.'
         return page('register', error=error), 400 if error else 200
-
-    if brand == 'kaka':
-        @bp.post('/conta/nome')
-        def preferred_name():
-            user = current_user(brand)
-            if user is None:
-                return redirect(url_for('kaka_accounts.login'))
-            verify_csrf()
-            name = request.form.get('name', '').strip()
-            if not 1 <= len(name) <= 120:
-                abort(400, 'Informe um nome de até 120 caracteres.')
-            db().execute('INSERT INTO fk_customer_names (user_id,name) VALUES (?,?) '
-                         'ON CONFLICT(user_id) DO UPDATE SET name=excluded.name', (user['id'], name))
-            db().commit()
-            return redirect(url_for('kaka_portal.index'))
 
     @bp.route('/conta')
     def account():
@@ -226,11 +211,44 @@ def register_accounts(app, brand, prefix):
     app.register_blueprint(bp, url_prefix=prefix)
 
 def save_admin(brand, email, password):
-    db().execute('''INSERT INTO accounts (brand,name,email,password_hash,role) VALUES (?,?,?,?, 'admin')
+    email = email.strip().lower()
+    conn = db()
+    conn.execute('''INSERT INTO accounts (brand,name,email,password_hash,role) VALUES (?,?,?,?, 'admin')
       ON CONFLICT(brand,email) DO UPDATE SET password_hash=excluded.password_hash,role='admin' ''',
-      (brand, 'Administrador', email.strip().lower(), generate_password_hash(password)))
-    db().execute('DELETE FROM account_sessions WHERE user_id IN (SELECT id FROM accounts WHERE brand=? AND email=?)', (brand,email.strip().lower()))
-    db().commit()
+      (brand, 'Administrador', email, generate_password_hash(password)))
+    row = conn.execute('SELECT id,username FROM accounts WHERE brand=? AND email=?', (brand, email)).fetchone()
+    if not row['username']:
+        candidate = 'admin'
+        if conn.execute('SELECT 1 FROM accounts WHERE brand=? AND username=?', (brand, candidate)).fetchone():
+            candidate = 'admin_' + str(row['id'])
+        conn.execute('UPDATE accounts SET username=? WHERE id=?', (candidate, row['id']))
+    conn.execute('DELETE FROM account_sessions WHERE user_id=?', (row['id'],))
+    conn.commit()
+
+def migrate_usernames(conn):
+    """Migração idempotente: nomes originais e identidades existentes são preservados."""
+    import unicodedata
+    conn.execute('BEGIN IMMEDIATE')
+    columns={r[1] for r in conn.execute('PRAGMA table_info(accounts)')}
+    if 'username' not in columns:
+        conn.execute('ALTER TABLE accounts ADD COLUMN username TEXT COLLATE NOCASE')
+    if 'created_at' not in columns:
+        conn.execute('ALTER TABLE accounts ADD COLUMN created_at TEXT')
+    used={(b,u.lower()) for b,u in conn.execute("SELECT brand,username FROM accounts WHERE username IS NOT NULL")}
+    for ident,brand,name in conn.execute("SELECT id,brand,name FROM accounts WHERE username IS NULL OR username='' ORDER BY id").fetchall():
+        stem=re.sub('[^a-z0-9_.-]','',unicodedata.normalize('NFKD',name).encode('ascii','ignore').decode().lower())[:24]
+        stem=stem if len(stem)>=3 else 'cliente'
+        candidate=stem
+        if (brand,candidate) in used:candidate=stem+'_'+str(ident)
+        while (brand,candidate) in used:candidate='cliente_'+str(ident)+'_'+secrets.token_hex(2)
+        conn.execute('UPDATE accounts SET username=? WHERE id=?',(candidate,ident));used.add((brand,candidate))
+    conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS accounts_brand_username ON accounts(brand,username COLLATE NOCASE)')
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS accounts_created AFTER INSERT ON accounts
+      WHEN NEW.created_at IS NULL BEGIN UPDATE accounts SET created_at=datetime('now') WHERE id=NEW.id; END""")
+
+def customer_labels(brand):
+    return {row['id']:dict(row) for row in db().execute(
+      'SELECT id,name,username,email,created_at,role FROM accounts WHERE brand=?',(brand,))}
 
 def init_accounts(app):
     AUTH_DB.parent.mkdir(parents=True, exist_ok=True)
@@ -244,6 +262,7 @@ def init_accounts(app):
         CREATE TABLE IF NOT EXISTS login_attempts (bucket TEXT NOT NULL, created REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS attempt_bucket ON login_attempts(bucket,created);
         ''')
+        migrate_usernames(conn)
     password = os.environ.get('SECTEST_ADMIN_PASSWORD')
     if password and os.environ.get('SITE_MODE', 'triade') == 'triade':
         if not 10 <= len(password) <= 256:

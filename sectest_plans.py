@@ -1,5 +1,6 @@
 import json
 import secrets
+import re
 from datetime import date
 from flask import Blueprint, abort, redirect, render_template, request, url_for
 from accounts import current_user, require_admin, verify_csrf
@@ -21,6 +22,7 @@ def init_plans(conn):
       CREATE TABLE IF NOT EXISTS monthly_issues (request_id INTEGER NOT NULL,month TEXT NOT NULL,invoice_id INTEGER NOT NULL,
       PRIMARY KEY(request_id,month));''')
     conn.executemany('INSERT OR IGNORE INTO service_plans VALUES (?,?,?,?,?)',DEFAULTS)
+    conn.execute('CREATE TABLE IF NOT EXISTS service_plan_visibility (slug TEXT PRIMARY KEY, visible INTEGER NOT NULL DEFAULT 1)')
 
 def estimate(plan,answers):
     if plan['period']=='consulta' or answers['visits']>10000 or answers['people']>200 or answers['revenue']>100000:
@@ -38,14 +40,14 @@ def register_plans(app,get_db):
 
     @bp.route('/planos',methods=['GET','POST'])
     def plans():
-        rows=get_db().execute('SELECT * FROM service_plans ORDER BY price').fetchall()
+        rows=get_db().execute('SELECT p.* FROM service_plans p LEFT JOIN service_plan_visibility v ON p.slug=v.slug WHERE coalesce(v.visible,1)=1 ORDER BY price').fetchall()
         return render('plans.html',title='Planos de segurança digital',rows=rows,admin=False)
 
     @bp.route('/diagnostico',methods=['GET','POST'])
     def diagnostic():
         user=current_user('sectest')
         if not user:return redirect(url_for('sectest_accounts.login'))
-        conn=get_db();rows=conn.execute('SELECT * FROM service_plans ORDER BY price').fetchall();error=None;result=None;selected=None
+        conn=get_db();rows=conn.execute('SELECT p.* FROM service_plans p LEFT JOIN service_plan_visibility v ON p.slug=v.slug WHERE coalesce(v.visible,1)=1 ORDER BY price').fetchall();error=None;result=None;selected=None
         if request.method=='POST':
             verify_csrf()
             try:
@@ -84,10 +86,18 @@ def register_plans(app,get_db):
                 price=cents(request.form.get('price',''));period=request.form.get('period')
                 name=request.form.get('name','').strip()[:100];description=request.form.get('description','').strip()[:2000]
                 if not name or not description or period not in ('mensal','avulso','consulta'):raise ValueError('Preencha todos os campos.')
-                conn.execute('UPDATE service_plans SET name=?,price=?,period=?,description=? WHERE slug=?',(name,price,period,description,request.form.get('slug')));conn.commit()
+                slug=request.form.get('slug','')
+                if not re.fullmatch('[a-z0-9]+(?:-[a-z0-9]+)*',slug) or len(slug)>60:raise ValueError('Use um identificador com letras minúsculas, números e hífens.')
+                existing=conn.execute('SELECT 1 FROM service_plans WHERE slug=?',(slug,)).fetchone()
+                if request.form.get('new')=='1' and existing:raise ValueError('Já existe um plano com esse identificador.')
+                if existing:conn.execute('UPDATE service_plans SET name=?,price=?,period=?,description=? WHERE slug=?',(name,price,period,description,slug))
+                elif request.form.get('new')=='1':conn.execute('INSERT INTO service_plans VALUES (?,?,?,?,?)',(slug,name,price,period,description))
+                else:raise ValueError('Plano não encontrado.')
+                conn.execute('INSERT INTO service_plan_visibility VALUES (?,?) ON CONFLICT(slug) DO UPDATE SET visible=excluded.visible',(slug,int(request.form.get('visible','1')=='1')))
+                conn.commit()
                 return redirect(request.path)
             except ValueError as exc:error=str(exc)
-        return render('edit.html',title='Planos e preços',rows=conn.execute('SELECT * FROM service_plans ORDER BY price').fetchall(),admin=True,error=error)
+        return render('manage.html',title='Planos e preços',rows=conn.execute('SELECT p.*,coalesce(v.visible,1) visible FROM service_plans p LEFT JOIN service_plan_visibility v ON p.slug=v.slug ORDER BY price').fetchall(),admin=True,error=error)
 
     @bp.route('/admin/contratos',methods=['GET','POST'])
     @require_admin('sectest')

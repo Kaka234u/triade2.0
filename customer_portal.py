@@ -67,6 +67,9 @@ def register_portal(app, brand, prefix, get_db):
     @require_admin(brand)
     def admin_list():
         rows = get_db().execute('SELECT * FROM client_requests ORDER BY id DESC').fetchall()
+        from accounts import customer_labels
+        labels=customer_labels(brand)
+        rows=[dict(row,customer=labels.get(row['owner_id'],{})) for row in rows]
         return render('list.html', rows=rows, admin=True, title='Agendamentos e conversas')
 
     def request_page(ident, admin):
@@ -124,7 +127,7 @@ def register_portal(app, brand, prefix, get_db):
                 return redirect(url_for(brand+'_portal.'+('admin_detail' if admin else 'detail'),ident=ident))
         messages = conn.execute('SELECT * FROM client_messages WHERE request_id=? ORDER BY id', (ident,)).fetchall()
         from accounts import db as account_db
-        owner=account_db().execute('SELECT name,email FROM accounts WHERE id=? AND brand=?',(row['owner_id'],brand)).fetchone()
+        owner=account_db().execute('SELECT name,username,email FROM accounts WHERE id=? AND brand=?',(row['owner_id'],brand)).fetchone()
         from finance import invoice_rows
         invoices=[i for i in invoice_rows(conn) if i['request_id']==ident]
         return render('detail.html', invoices=invoices, row=row, messages=messages, owner=owner, admin=admin, title=row['service'], error=error), 400 if error else 200

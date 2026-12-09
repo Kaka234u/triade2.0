@@ -37,7 +37,7 @@ def init_finance(conn):
     ''')
 
 
-def invoice_rows(conn):
+def invoice_rows(conn, brand=None):
     rows = conn.execute('''SELECT i.*,r.owner_id,r.service,r.source_id,
       COALESCE((SELECT sum(amount) FROM receipts WHERE invoice_id=i.id AND reversed=0),0) paid
       FROM invoices i JOIN client_requests r ON r.id=i.request_id ORDER BY i.id DESC''').fetchall()
@@ -46,6 +46,12 @@ def invoice_rows(conn):
         d=dict(row);d['balance']=max(0,d['total']-d['paid'])
         d['status']='cancelado' if d['canceled'] else 'pago' if not d['balance'] else 'atrasado' if d['due']<date.today().isoformat() else 'parcial' if d['paid'] else 'pendente'
         result.append(d)
+    if brand:
+        from accounts import customer_labels
+        labels=customer_labels(brand)
+        for item in result:
+            person=labels.get(item['owner_id'],{})
+            item.update(username=person.get('username') or person.get('name') or 'Conta indisponível',customer_name=person.get('name',''),customer_email=person.get('email',''))
     return result
 
 
@@ -56,12 +62,16 @@ def filtered(rows):
             try: date.fromisoformat(value)
             except ValueError: abort(400,'Data inválida.')
     if start and end and start>end: abort(400,'O início deve ser anterior ao fim.')
-    return [r for r in rows if (not start or r['due']>=start) and (not end or r['due']<=end) and (not state or r['status']==state) and (not search or search in (str(r['reference'])+' '+r['description']).lower())]
+    return [r for r in rows if (not start or r['due']>=start) and (not end or r['due']<=end) and (not state or r['status']==state) and (not search or search in (str(r['reference'])+' '+r['description']+' '+r.get('username','')+' '+r.get('customer_name','')+' '+r.get('customer_email','')).lower())]
 
 
 def export_response(rows, brand, extension):
     headers=['Referência','Descrição','Vencimento','Status','Valor (R$)','Recebido (R$)','Saldo (R$)']
     data=[[r['reference'],r['description'],r['due'],r['status'],r['total']/100,r['paid']/100,r['balance']/100] for r in rows]
+    if brand in ('kaka','sectest'):
+        headers += ['Nome de usuário','Nome completo','E-mail','Pedido']
+        for values,row in zip(data,rows):
+            values += [row.get('username','Conta indisponível'),row.get('customer_name',''),row.get('customer_email',''),row.get('source_id','')]
     def safe(v):
         if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')): return "'"+v
         return v
@@ -78,7 +88,7 @@ def export_response(rows, brand, extension):
         for cell in sheet[1]:cell.font=Font(bold=True,color='FFFFFF');cell.fill=PatternFill('solid',fgColor='182431')
         for row in sheet.iter_rows(min_row=2,min_col=5,max_col=7):
             for cell in row:cell.number_format='"R$" #,##0.00'
-        for i,width in enumerate([34,48,16,18,20,20,20],1):sheet.column_dimensions[get_column_letter(i)].width=width
+        for i,width in enumerate([34,48,16,18,20,20,20,28,35,40,25],1):sheet.column_dimensions[get_column_letter(i)].width=width
         sheet.freeze_panes='A2';sheet.auto_filter.ref=sheet.dimensions
         out=io.BytesIO();book.save(out);blob=out.getvalue();mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     else:abort(404)
@@ -106,13 +116,13 @@ def register_finance(app,brand,prefix,get_db):
     @bp.get('/admin/faturamento')
     @require_admin(brand)
     def dashboard():
-        rows=filtered(invoice_rows(get_db()))
+        rows=filtered(invoice_rows(get_db(),brand))
         return render('dashboard.html',title='Faturamento',rows=rows,summary=stats(rows),vortex=False)
 
     @bp.get('/admin/faturamento/exportar.<extension>')
     @require_admin(brand)
     def export(extension):
-        return export_response(filtered(invoice_rows(get_db())),brand,extension)
+        return export_response(filtered(invoice_rows(get_db(),brand)),brand,extension)
 
     @bp.route('/pedidos/<int:ident>/pagamentos',methods=['GET','POST'])
     def request_invoices(ident):
@@ -141,14 +151,14 @@ def register_finance(app,brand,prefix,get_db):
                   (ident,description,total,due,reference));conn.commit()
                 return redirect(request.path)
             except ValueError as exc:error=str(exc)
-        rows=[r for r in invoice_rows(conn) if r['request_id']==ident]
+        rows=[r for r in invoice_rows(conn,brand) if r['request_id']==ident]
         return render_template('finance/invoices.html',brand=brand,brand_name='FK Káka Autodetail' if brand=='kaka' else 'SecTest',admin=bool(admin),
           title='Pagamentos do pedido #'+str(ident),rows=rows,item=item,money=money,error=error,nonce=secrets.token_hex(16),today=date.today().isoformat())
 
     @bp.route('/admin/faturamento/<int:ident>',methods=['GET','POST'])
     @require_admin(brand)
     def invoice(ident):
-        conn=get_db();row=next((r for r in invoice_rows(conn) if r['id']==ident),None)
+        conn=get_db();row=next((r for r in invoice_rows(conn,brand) if r['id']==ident),None)
         if not row:abort(404)
         error=None
         if request.method=='POST':
@@ -156,7 +166,7 @@ def register_finance(app,brand,prefix,get_db):
                 action=request.form.get('action')
                 if action=='receive':
                     conn.execute('BEGIN IMMEDIATE')
-                    row=next(r for r in invoice_rows(conn) if r['id']==ident)
+                    row=next(r for r in invoice_rows(conn,brand) if r['id']==ident)
                     amount=cents(request.form.get('amount',''));paid_on=date.fromisoformat(request.form.get('paid_on','')).isoformat()
                     method=request.form.get('method','');ref=request.form.get('reference','')
                     if row['canceled'] or amount<=0 or amount>row['balance']:raise ValueError('O recebimento deve ser positivo e não pode superar o saldo.')

@@ -75,7 +75,8 @@ def test_public_pages_assets_prices_and_hidden_admin(client):
             target=urlsplit(urljoin('http://localhost'+path,value))
             if target.hostname=='localhost': assert client.get(target.path).status_code==200,(path,target.path)
         if path.startswith('/kaka'):
-            assert not soup.select('a[href*="/admin"]')
+            # The current public footer intentionally links only the admin login.
+            assert all(a.get('href')=='/kaka/admin/login' for a in soup.select('a[href*="/admin"]'))
     login(client,admin=False)
     soup=BeautifulSoup(client.get('/kaka/servicos').data,'html.parser')
     prices=soup.select('.service-price')
@@ -88,7 +89,7 @@ def test_registration_login_logout_and_brand_isolation(client):
     for brand in ['kaka','sectest']:
         path=f'/{brand}/criar-conta'
         token=csrf(client,path)
-        data={'name':'Cliente','email':'client@example.test','password':'CustomerPass123','confirm_password':'CustomerPass123','csrf_token':token,'role':'admin'}
+        data={'name':'Cliente','username':'cliente','email':'client@example.test','password':'CustomerPass123','confirm_password':'CustomerPass123','csrf_token':token,'role':'admin'}
         assert client.post(path,data=data).status_code==302
         assert client.post(f'/{brand}/login',data={'email':data['email'],'password':data['password'],'csrf_token':token}).status_code==302
         assert client.get(f'/{brand}/conta',follow_redirects=True).status_code==200

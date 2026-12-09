@@ -66,6 +66,13 @@ if mode=='triade':
     register_notifications(app,'sectest','/sectest',sectest_connection)
 init_brand_ui(app, ['kaka','sectest'] if mode=='triade' else ['kaka'])
 
+from admin_insights import register_insights
+register_insights(app,'kaka',kaka_prefix,kaka_connection)
+if mode=='triade':
+    register_insights(app,'sectest','/sectest',sectest_connection)
+    from sectest_content import register_content
+    register_content(app)
+
 with app.app_context():
     init_accounts(app)
     kaka_init_db()

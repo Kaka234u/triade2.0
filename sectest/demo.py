@@ -42,10 +42,14 @@ def index():
             return redirect(url_for('sectest.admin_dashboard'))
         elif action == 'reset' and active('sectest'):
             with sqlite3.connect(database_path()) as conn:
+                existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 for table in ('notification_reads', 'notifications', 'demo_events', 'monthly_issues',
                               'plan_requests', 'payment_attempts', 'receipts', 'invoices', 'client_messages',
-                              'client_requests', 'service_plans', 'registrations', 'messages'):
-                    conn.execute('DELETE FROM ' + table)
+                              'client_requests', 'service_plan_visibility', 'service_plans', 'registrations', 'messages',
+                              'editorial_fields', 'editorial_settings', 'editorial_history',
+                              'page_activity', 'activity_clock'):
+                    if table in existing:
+                        conn.execute('DELETE FROM ' + table)
                 from sectest_plans import DEFAULTS
                 conn.executemany('INSERT INTO service_plans VALUES (?,?,?,?,?)', DEFAULTS)
         else:

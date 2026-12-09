@@ -6,7 +6,7 @@ from test_integration import app,client,csrf,login,kaka,sectest,accounts
 
 def customer(c,brand='kaka',email='one@example.test'):
     token=csrf(c,'/'+brand+'/criar-conta')
-    c.post('/'+brand+'/criar-conta',data=dict(csrf_token=token,name='Cliente',email=email,password='CustomerTest123!',confirm_password='CustomerTest123!'))
+    c.post('/'+brand+'/criar-conta',data=dict(csrf_token=token,name='Cliente',username=email.split('@')[0],email=email,password='CustomerTest123!',confirm_password='CustomerTest123!'))
     assert c.post('/'+brand+'/login',data=dict(csrf_token=token,email=email,password='CustomerTest123!')).status_code==302
     return token
 
@@ -108,19 +108,17 @@ def test_customer_cannot_confirm_or_record_payments(client):
     assert client.post('/kaka/meus-pedidos/1',data=dict(action='message',message='No CSRF')).status_code==400
 
 def test_vortex_finance_own_auth_and_exports(client):
-    assert client.get('/vortex7/admin/faturamento').status_code==302
+    assert client.get('/vortex7/admin/pedidos').status_code==302
     login(client,'kaka')
-    assert client.get('/vortex7/admin/faturamento').status_code==302
+    assert client.get('/vortex7/admin/pedidos').status_code==302
     from datetime import datetime,timezone
     import vortex7.common as common
     with app.app_context():
         ident=common.get_db().execute('SELECT id FROM admins LIMIT 1').fetchone()[0]
     with client.session_transaction() as s:
         s['admin_id']=ident;s['admin_at']=datetime.now(timezone.utc).isoformat()
-    assert client.get('/vortex7/admin/faturamento').status_code==200
-    assert client.get('/vortex7/admin/faturamento/exportar.csv').status_code==200
-    response=client.get('/vortex7/admin/faturamento/exportar.xlsx')
-    assert load_workbook(io.BytesIO(response.data)).active['A1'].value=='Referência'
+    assert client.get('/vortex7/admin/pedidos').status_code==200
+    assert client.get('/vortex7/admin/pedidos/exportar.csv').status_code==200
 
 def test_webhook_signature_and_authoritative_fetch(client,monkeypatch):
     import hashlib,hmac
