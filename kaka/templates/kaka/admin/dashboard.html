@@ -1,5 +1,5 @@
 {% extends 'kaka/admin/base.html' %}
-{% block content %}
+{% block content %}{% with brand='kaka' %}{% include 'insights/widget.html' %}{% endwith %}
 <div class="fk-metrics">
 {% for label, value in counts.items() %}
 <article class="fk-stat"><h2>{{ label }}</h2><strong>{{ value }}</strong></article>
