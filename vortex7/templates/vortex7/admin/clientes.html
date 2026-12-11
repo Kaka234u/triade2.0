@@ -10,7 +10,7 @@
     {% for c in customers %}
     <tr><td>{{ c['name'] }}</td><td>{{ c['email'] }}</td><td>{{ c['phone'] or '—' }}</td>
         <td>{% if c['city'] %}{{ c['city'] }}/{{ c['state'] }}{% else %}—{% endif %}</td>
-        <td>{{ c['created_at']|dt(False) }}</td><td class="num">{{ c['orders_n'] }}</td><td class="num">R$ {{ c['spent']|brl }}</td></tr>
+        <td>{{ c['created_at']|dt(False) }}</td><td class="num">{% if c['orders_n'] %}<a class="link" href="{{ url_for('vortex7.admin.orders', q=c['email']) }}">{{ c['orders_n'] }} — ver</a>{% else %}0{% endif %}</td><td class="num">R$ {{ c['spent']|brl }}</td></tr>
     {% endfor %}
     </tbody></table></div>
   {% else %}<p class="adm-empty">Nenhum cliente cadastrado ainda.</p>{% endif %}

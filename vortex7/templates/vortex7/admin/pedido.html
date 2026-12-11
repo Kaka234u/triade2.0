@@ -45,6 +45,8 @@
         <dt>CPF</dt><dd>{{ order['customer_cpf'] or '—' }}</dd>
         <dt>Endereço</dt><dd>{{ order['ship_address'] }}{% if order['ship_complement'] %}, {{ order['ship_complement'] }}{% endif %}<br>{{ order['ship_neighborhood'] }} — {{ order['ship_city'] }}/{{ order['ship_state'] }}<br>CEP {{ order['ship_cep'][:5] }}-{{ order['ship_cep'][5:] }}</dd>
         <dt>Envio</dt><dd>{{ SHIPPING_LABELS()[order['shipping_method']] }} · {{ order['shipping_days'] }} dias úteis</dd>
+        <dt>Tipo de compra</dt><dd>{% if order['user_id'] %}Cliente com conta{% else %}Sem cadastro{% endif %}</dd>
+        {% if order['updated_at'] %}<dt>Última atualização</dt><dd>{{ order['updated_at']|dt }}</dd>{% endif %}
         {% if order['customer_notes'] %}<dt>Observação do cliente</dt><dd>{{ order['customer_notes'] }}</dd>{% endif %}
       </dl>
     </div>

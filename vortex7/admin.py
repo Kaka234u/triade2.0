@@ -207,7 +207,16 @@ def orders():
     counts = {r["status"]: r["n"] for r in db.execute("SELECT status, COUNT(*) n FROM orders GROUP BY status")}
     pages = max(1, -(-total // PER_PAGE))
     return render_template("vortex7/admin/pedidos.html", orders=rows, total=total, page=page, pages=pages,
-                           status=status, pay=pay, q=q, counts=counts)
+                           status=status, pay=pay, q=q, counts=counts, items=_items_by_order(db, rows))
+
+
+def _items_by_order(db, rows):
+    return {o["id"]: get_order_items(db, o["id"]) for o in rows}
+
+
+def _item_text(item):
+    variant = " / ".join(x for x in (item["size"], item["color"]) if x)
+    return f"{item['qty']}x {item['name']}" + (f" ({variant})" if variant else "")
 
 
 def _csv_safe(value):
@@ -224,16 +233,22 @@ def orders_export():
     buf = io.StringIO()
     buf.write("\ufeff")  # BOM: o Excel abre com acentos corretos
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["Pedido", "Data", "Cliente", "E-mail", "Telefone", "Cidade/UF", "Envio", "Subtotal", "Frete",
-                "Desconto", "Total", "Pagamento", "Situação pgto", "Status", "Rastreio"])
+    w.writerow(["Pedido", "Data", "Cliente", "E-mail", "Telefone", "CPF", "CEP", "Endereço", "Complemento",
+                "Bairro", "Cidade", "UF", "Itens", "Envio", "Subtotal", "Frete",
+                "Desconto", "Total", "Pagamento", "Situação pgto", "Status", "Rastreio",
+                "Pago em", "Observação do cliente", "Observação interna"])
+    items = _items_by_order(db, rows)
     for o in rows:
         w.writerow([_csv_safe(x) for x in (
             o["number"], fmt_datetime(o["created_at"]), o["customer_name"], o["customer_email"],
-            o["customer_phone"], f"{o['ship_city']}/{o['ship_state']}", o["shipping_method"].upper(),
+            o["customer_phone"], o["customer_cpf"], o["ship_cep"], o["ship_address"], o["ship_complement"],
+            o["ship_neighborhood"], o["ship_city"], o["ship_state"],
+            " | ".join(_item_text(i) for i in items[o["id"]]), o["shipping_method"].upper(),
             f"{o['subtotal']:.2f}".replace(".", ","), f"{o['shipping_price']:.2f}".replace(".", ","),
             f"{o['discount']:.2f}".replace(".", ","), f"{o['total']:.2f}".replace(".", ","),
             payments.METHOD_LABELS.get(o["payment_method"], o["payment_method"]),
-            PAYMENT_LABELS.get(o["payment_status"]), STATUS_LABELS.get(o["status"]), o["tracking_code"] or "")])
+            PAYMENT_LABELS.get(o["payment_status"]), STATUS_LABELS.get(o["status"]), o["tracking_code"],
+            fmt_datetime(o["paid_at"]) if o["paid_at"] else "", o["customer_notes"], o["admin_notes"])])
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=pedidos-vortex7.csv"})
 
